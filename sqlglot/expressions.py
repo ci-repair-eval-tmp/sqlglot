@@ -5784,6 +5784,8 @@ class Cast(Func):
         "safe": False,
         "action": False,
         "default": False,
+        "func_name": False,
+        "type_conversion_args": False,
     }
 
     @property
