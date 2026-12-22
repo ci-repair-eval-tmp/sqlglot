@@ -101,7 +101,16 @@ def _build_str_to_date(args: t.List) -> exp.Cast | exp.Anonymous:
 
 
 def _build_type_conversion(to_type: exp.DataType.Type) -> t.Callable[[t.List], exp.Cast]:
-    return lambda args: exp.cast(seq_get(args, 0) or exp.Var(this=""), to_type)
+    def _builder(args: t.List) -> exp.Cast:
+        data_type = exp.DataType.build(to_type)
+        if len(args) > 1:
+            data_type.set("expressions", [exp.DataTypeParam(this=arg) for arg in args[1:]])
+
+        expression = exp.cast(seq_get(args, 0) or exp.Var(this=""), data_type)
+        expression.meta["type_conversion"] = True
+        return expression
+
+    return _builder
 
 
 def _datetime_delta_sql(name: str) -> t.Callable[[Generator, DATEΤΙΜΕ_DELTA], str]:
@@ -1243,6 +1252,9 @@ class ClickHouse(Dialect):
 
             if isinstance(this, exp.StrToDate) and expression.to == exp.DataType.build("datetime"):
                 return self.sql(this)
+
+            if expression.meta.get("type_conversion") and (name := expression.meta.get("name")):
+                return self.func(name, this, *(param.this for param in expression.to.expressions))
 
             return super().cast_sql(expression, safe_prefix=safe_prefix)
 
