@@ -188,8 +188,3 @@ class TestDremio(Validator):
             f"SELECT DATE_FORMAT({ts}, 'yyyy-mm-dd')",
             f"SELECT TO_CHAR({ts}, 'yyyy-mm-dd')",
         )
-
-        self.validate_all(
-            "SELECT DATE_FORMAT(CAST('2025-08-18 15:30:00' AS TIMESTAMP), 'yyyy-mm-dd')",
-            "SELECT TO_CHAR(CAST('2025-08-18 15:30:00' AS TIMESTAMP), 'yyyy-mm-dd')",
-        )
