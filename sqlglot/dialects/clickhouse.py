@@ -101,7 +101,18 @@ def _build_str_to_date(args: t.List) -> exp.Cast | exp.Anonymous:
 
 
 def _build_type_conversion(to_type: exp.DataType.Type) -> t.Callable[[t.List], exp.Cast]:
-    return lambda args: exp.cast(seq_get(args, 0) or exp.Var(this=""), to_type)
+    def _builder(args: t.List) -> exp.Cast:
+        cast = exp.cast(seq_get(args, 0) or exp.Var(this=""), to_type)
+
+        if len(args) > 1:
+            # Some conversion functions, e.g. toDateTime64 and toDecimal*, take extra arguments
+            # such as the precision/scale or a timezone. These can't be encoded in the target type,
+            # so we stash them so they can be restored when generating ClickHouse SQL.
+            cast.meta["conversion_args"] = args[1:]
+
+        return cast
+
+    return _builder
 
 
 def _datetime_delta_sql(name: str) -> t.Callable[[Generator, DATEΤΙΜΕ_DELTA], str]:
@@ -1243,6 +1254,13 @@ class ClickHouse(Dialect):
 
             if isinstance(this, exp.StrToDate) and expression.to == exp.DataType.build("datetime"):
                 return self.sql(this)
+
+            # Type conversion functions such as toInt8/toDateTime are parsed into Casts so they can
+            # be transpiled to other dialects. ClickHouse preserves the original function name, so
+            # we restore the function call here to keep the roundtrip intact.
+            name = expression.meta.get("name")
+            if name and name.upper() in ClickHouse.Parser.TYPE_CONVERSION_FUNCTIONS:
+                return self.func(name, this, *(expression.meta.get("conversion_args") or []))
 
             return super().cast_sql(expression, safe_prefix=safe_prefix)
 
