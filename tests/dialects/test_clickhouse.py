@@ -1460,3 +1460,9 @@ LIFETIME(MIN 0 MAX 0)""",
             .assert_is(exp.Cast)
             .to.is_type(exp.DataType.Type.DECIMAL32)
         )
+
+        # The conversion functions and their arguments must survive a roundtrip, since a `CAST`
+        # can't represent the extra arguments, e.g. the precision of `toDateTime64`
+        self.validate_identity("toDateTime(x, 'UTC')")
+        self.validate_identity("toDateTime64(x, 3)")
+        self.validate_identity("toDecimal32(x, 5)")
