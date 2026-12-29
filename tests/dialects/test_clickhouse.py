@@ -1460,3 +1460,10 @@ LIFETIME(MIN 0 MAX 0)""",
             .assert_is(exp.Cast)
             .to.is_type(exp.DataType.Type.DECIMAL32)
         )
+
+        # Generating ClickHouse restores the original type conversion call, since a cast of these
+        # types isn't equivalent, e.g. it produces `Nullable(T)` and loses extra arguments
+        self.validate_identity("SELECT toDateTime(x)")
+        self.validate_identity("SELECT toDateTime(ts, 'UTC')")
+        self.validate_identity("SELECT toDateTime64(ts, 3)")
+        self.validate_identity("SELECT toDecimal32(x, 2)")

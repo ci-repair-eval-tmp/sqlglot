@@ -100,8 +100,54 @@ def _build_str_to_date(args: t.List) -> exp.Cast | exp.Anonymous:
     return exp.cast(strtodate, exp.DataType.build(exp.DataType.Type.DATETIME))
 
 
-def _build_type_conversion(to_type: exp.DataType.Type) -> t.Callable[[t.List], exp.Cast]:
-    return lambda args: exp.cast(seq_get(args, 0) or exp.Var(this=""), to_type)
+# https://clickhouse.com/docs/sql-reference/functions/type-conversion-functions
+# Maps the canonical name of each type conversion function to the type it converts its argument to
+TYPE_CONVERSION_FUNCTIONS: t.Dict[str, exp.DataType.Type] = {
+    "toBool": exp.DataType.Type.BOOLEAN,
+    "toInt8": exp.DataType.Type.TINYINT,
+    "toInt16": exp.DataType.Type.SMALLINT,
+    "toInt32": exp.DataType.Type.INT,
+    "toInt64": exp.DataType.Type.BIGINT,
+    "toInt128": exp.DataType.Type.INT128,
+    "toInt256": exp.DataType.Type.INT256,
+    "toUInt8": exp.DataType.Type.UTINYINT,
+    "toUInt16": exp.DataType.Type.USMALLINT,
+    "toUInt32": exp.DataType.Type.UINT,
+    "toUInt64": exp.DataType.Type.UBIGINT,
+    "toUInt128": exp.DataType.Type.UINT128,
+    "toUInt256": exp.DataType.Type.UINT256,
+    "toFloat32": exp.DataType.Type.FLOAT,
+    "toFloat64": exp.DataType.Type.DOUBLE,
+    "toDate": exp.DataType.Type.DATE,
+    "toDateTime": exp.DataType.Type.DATETIME,
+    "toDate32": exp.DataType.Type.DATE32,
+    "toDateTime64": exp.DataType.Type.DATETIME64,
+    "toDecimal32": exp.DataType.Type.DECIMAL32,
+    "toDecimal64": exp.DataType.Type.DECIMAL64,
+    "toDecimal128": exp.DataType.Type.DECIMAL128,
+    "toDecimal256": exp.DataType.Type.DECIMAL256,
+}
+
+
+def _build_type_conversion(
+    name: str, to_type: exp.DataType.Type
+) -> t.Callable[[t.List], exp.Cast | exp.Anonymous]:
+    def _builder(args: t.List) -> exp.Cast | exp.Anonymous:
+        if len(args) > 1:
+            # Extra arguments can't be represented by a cast, e.g. the timezone of
+            # `toDateTime(ts, 'UTC')` or the precision of `toDateTime64(ts, 3)`, so the function
+            # call is preserved as is in order to not silently alter its semantics
+            return exp.Anonymous(this=name, expressions=args)
+
+        cast = exp.cast(seq_get(args, 0) or exp.Var(this=""), to_type)
+
+        # Tag the cast with the function it was parsed from, so that ClickHouse generation can
+        # restore the original call instead of producing a semantically different CAST(...)
+        cast.meta["type_conversion_function"] = name
+
+        return cast
+
+    return _builder
 
 
 def _datetime_delta_sql(name: str) -> t.Callable[[Generator, DATEΤΙΜΕ_DELTA], str]:
@@ -309,36 +355,14 @@ class ClickHouse(Dialect):
         OPTIONAL_ALIAS_TOKEN_CTE = False
         JOINS_HAVE_EQUAL_PRECEDENCE = True
 
-        # https://clickhouse.com/docs/sql-reference/functions/type-conversion-functions
-        TYPE_CONVERSION_FUNCTIONS = {
-            "TOBOOL": _build_type_conversion(exp.DataType.Type.BOOLEAN),
-            "TOINT8": _build_type_conversion(exp.DataType.Type.TINYINT),
-            "TOINT16": _build_type_conversion(exp.DataType.Type.SMALLINT),
-            "TOINT32": _build_type_conversion(exp.DataType.Type.INT),
-            "TOINT64": _build_type_conversion(exp.DataType.Type.BIGINT),
-            "TOINT128": _build_type_conversion(exp.DataType.Type.INT128),
-            "TOINT256": _build_type_conversion(exp.DataType.Type.INT256),
-            "TOUINT8": _build_type_conversion(exp.DataType.Type.UTINYINT),
-            "TOUINT16": _build_type_conversion(exp.DataType.Type.USMALLINT),
-            "TOUINT32": _build_type_conversion(exp.DataType.Type.UINT),
-            "TOUINT64": _build_type_conversion(exp.DataType.Type.UBIGINT),
-            "TOUINT128": _build_type_conversion(exp.DataType.Type.UINT128),
-            "TOUINT256": _build_type_conversion(exp.DataType.Type.UINT256),
-            "TOFLOAT32": _build_type_conversion(exp.DataType.Type.FLOAT),
-            "TOFLOAT64": _build_type_conversion(exp.DataType.Type.DOUBLE),
-            "TODATE": _build_type_conversion(exp.DataType.Type.DATE),
-            "TODATETIME": _build_type_conversion(exp.DataType.Type.DATETIME),
-            "TODATE32": _build_type_conversion(exp.DataType.Type.DATE32),
-            "TODATETIME64": _build_type_conversion(exp.DataType.Type.DATETIME64),
-            "TODECIMAL32": _build_type_conversion(exp.DataType.Type.DECIMAL32),
-            "TODECIMAL64": _build_type_conversion(exp.DataType.Type.DECIMAL64),
-            "TODECIMAL128": _build_type_conversion(exp.DataType.Type.DECIMAL128),
-            "TODECIMAL256": _build_type_conversion(exp.DataType.Type.DECIMAL256),
+        TYPE_CONVERSION_FUNCTION_BUILDERS = {
+            name.upper(): _build_type_conversion(name, to_type)
+            for name, to_type in TYPE_CONVERSION_FUNCTIONS.items()
         }
 
         FUNCTIONS = {
             **parser.Parser.FUNCTIONS,
-            **TYPE_CONVERSION_FUNCTIONS,
+            **TYPE_CONVERSION_FUNCTION_BUILDERS,
             "ANY": exp.AnyValue.from_arg_list,
             "ARRAYSUM": exp.ArraySum.from_arg_list,
             "ARRAYREVERSE": exp.ArrayReverse.from_arg_list,
@@ -1243,6 +1267,12 @@ class ClickHouse(Dialect):
 
             if isinstance(this, exp.StrToDate) and expression.to == exp.DataType.build("datetime"):
                 return self.sql(this)
+
+            # Type conversion functions are parsed into casts, so we render the original call
+            # back, e.g. `toDateTime(x)` instead of `CAST(x AS Nullable(DateTime))`
+            type_conversion_function = expression.meta.get("type_conversion_function")
+            if type_conversion_function and not safe_prefix:
+                return self.func(type_conversion_function, this)
 
             return super().cast_sql(expression, safe_prefix=safe_prefix)
 
