@@ -101,7 +101,16 @@ def _build_str_to_date(args: t.List) -> exp.Cast | exp.Anonymous:
 
 
 def _build_type_conversion(to_type: exp.DataType.Type) -> t.Callable[[t.List], exp.Cast]:
-    return lambda args: exp.cast(seq_get(args, 0) or exp.Var(this=""), to_type)
+    def _build(args: t.List) -> exp.Cast:
+        to = exp.DataType.build(to_type, nullable=False)
+        conversion = exp.cast(seq_get(args, 0) or exp.Var(this=""), to)
+        # Preserve the original function call so that ClickHouse round-trips type
+        # conversion functions instead of rendering them as explicit casts.
+        conversion.meta["type_conversion"] = True
+        conversion.meta["type_conversion_args"] = args[1:]
+        return conversion
+
+    return _build
 
 
 def _datetime_delta_sql(name: str) -> t.Callable[[Generator, DATEΤΙΜΕ_DELTA], str]:
@@ -1010,6 +1019,33 @@ class ClickHouse(Dialect):
             return value
 
     class Generator(generator.Generator):
+        # Reverse mapping for casts parsed from ClickHouse type conversion functions.
+        TYPE_CONVERSION_FUNCTIONS = {
+            exp.DataType.Type.BOOLEAN: "toBool",
+            exp.DataType.Type.TINYINT: "toInt8",
+            exp.DataType.Type.SMALLINT: "toInt16",
+            exp.DataType.Type.INT: "toInt32",
+            exp.DataType.Type.BIGINT: "toInt64",
+            exp.DataType.Type.INT128: "toInt128",
+            exp.DataType.Type.INT256: "toInt256",
+            exp.DataType.Type.UTINYINT: "toUInt8",
+            exp.DataType.Type.USMALLINT: "toUInt16",
+            exp.DataType.Type.UINT: "toUInt32",
+            exp.DataType.Type.UBIGINT: "toUInt64",
+            exp.DataType.Type.UINT128: "toUInt128",
+            exp.DataType.Type.UINT256: "toUInt256",
+            exp.DataType.Type.FLOAT: "toFloat32",
+            exp.DataType.Type.DOUBLE: "toFloat64",
+            exp.DataType.Type.DATE: "toDate",
+            exp.DataType.Type.DATETIME: "toDateTime",
+            exp.DataType.Type.DATE32: "toDate32",
+            exp.DataType.Type.DATETIME64: "toDateTime64",
+            exp.DataType.Type.DECIMAL32: "toDecimal32",
+            exp.DataType.Type.DECIMAL64: "toDecimal64",
+            exp.DataType.Type.DECIMAL128: "toDecimal128",
+            exp.DataType.Type.DECIMAL256: "toDecimal256",
+        }
+
         QUERY_HINTS = False
         STRUCT_DELIMITER = ("(", ")")
         NVL2_SUPPORTED = False
@@ -1240,6 +1276,11 @@ class ClickHouse(Dialect):
 
         def cast_sql(self, expression: exp.Cast, safe_prefix: t.Optional[str] = None) -> str:
             this = expression.this
+
+            if expression.meta.get("type_conversion"):
+                conversion = self.TYPE_CONVERSION_FUNCTIONS[expression.to.this]
+                args = expression.meta.get("type_conversion_args") or []
+                return self.func(conversion, this, *args)
 
             if isinstance(this, exp.StrToDate) and expression.to == exp.DataType.build("datetime"):
                 return self.sql(this)
