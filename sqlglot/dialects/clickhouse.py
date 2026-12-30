@@ -101,7 +101,13 @@ def _build_str_to_date(args: t.List) -> exp.Cast | exp.Anonymous:
 
 
 def _build_type_conversion(to_type: exp.DataType.Type) -> t.Callable[[t.List], exp.Cast]:
-    return lambda args: exp.cast(seq_get(args, 0) or exp.Var(this=""), to_type)
+    def _build(args: t.List) -> exp.Cast:
+        return exp.cast(
+            seq_get(args, 0) or exp.Var(this=""),
+            exp.DataType(this=to_type, expressions=args[1:]),
+        )
+
+    return _build
 
 
 def _datetime_delta_sql(name: str) -> t.Callable[[Generator, DATEΤΙΜΕ_DELTA], str]:
