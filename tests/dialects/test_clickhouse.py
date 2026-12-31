@@ -1460,3 +1460,5 @@ LIFETIME(MIN 0 MAX 0)""",
             .assert_is(exp.Cast)
             .to.is_type(exp.DataType.Type.DECIMAL32)
         )
+        self.validate_identity("toDateTime64(1730098800, 3)")
+        self.validate_identity("toDecimal32(x, 2)")
